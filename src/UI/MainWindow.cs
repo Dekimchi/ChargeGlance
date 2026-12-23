@@ -227,8 +227,9 @@ internal sealed class MainWindow : Window
 
     private UIElement FoundRow(DeviceReading r)
     {
-        string details = r.Source + (r.Connected ? "" : " · не подключено, показан последний известный заряд");
-        var name = Ui.Stack(Ui.Text(r.Name, 14.5, "Text", true), Ui.Text(details, 12.5, "Muted"));
+        string details = r.Source + (r.Note != null ? " · " + r.Note : r.Connected ? ""
+            : r.Percent.HasValue ? " · не подключено, показан последний известный заряд" : " · не отвечает: включите или подвигайте устройство");
+        var name = Ui.Stack(Ui.Text(r.Name, 14.5, "Text", true), Ui.Paragraph(details, "Muted", 12.5));
         TextBlock percent = Ui.Text(r.Percent.HasValue ? r.Percent + "%" : "", 18, "Text", true);
         percent.Foreground = Ui.Solid(r.Connected ? BatteryPalette.ForPercent(r.Percent) : BatteryPalette.Unknown);
         Button add = null;

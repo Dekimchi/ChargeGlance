@@ -10,7 +10,7 @@ internal enum DeviceKind { Other, Mouse, Keyboard, Headset, Speaker, Gamepad, Ph
 
 internal sealed class DeviceReading
 {
-    internal string Key, Name, Source;
+    internal string Key, Name, Source, Note;  // Note: shown in the list of found devices
     internal DeviceKind Kind;
     internal int? Percent, Health, Cycles;
     internal bool? Charging;       // null: the source does not report it
@@ -31,7 +31,8 @@ internal static class BatterySources
 {
     internal static IBatterySource[] All()
     {
-        return new IBatterySource[] { new BluetoothSource(), new RazerSource(), new HidBatterySource(), new SystemBatterySource() };
+        return new IBatterySource[] { new BluetoothSource(), new RazerSource(), new CompxSource(), new EvisionSource(), new LunacySource(),
+            new HidBatterySource(), new SystemBatterySource() };
     }
 
     internal static DeviceKind GuessKind(string name, uint deviceClass)
@@ -277,7 +278,7 @@ internal sealed class RazerSource : IBatterySource
 
 internal sealed class HidInfo
 {
-    internal int Vendor, Product, FeatureLength, InputLength;
+    internal int Vendor, Product, UsagePage, Usage, FeatureLength, InputLength, OutputLength;
     internal string Name;
     internal IntPtr Preparsed;
 
@@ -291,6 +292,7 @@ internal sealed class HidInfo
         bool ok = HidNative.HidP_GetCaps(data, ref caps) == HidNative.HidpSuccess;
         if (!ok || !keepPreparsed) { HidNative.HidD_FreePreparsedData(data); data = IntPtr.Zero; }
         return !ok ? null : new HidInfo { Vendor = attributes.VendorID, Product = attributes.ProductID, Preparsed = data,
+            UsagePage = caps.UsagePage, Usage = caps.Usage, OutputLength = caps.OutputReportByteLength,
             FeatureLength = caps.FeatureReportByteLength, InputLength = caps.InputReportByteLength, Name = HidNative.ProductName(handle) };
     }
 }
@@ -299,7 +301,8 @@ internal sealed class HidInfo
 internal sealed class HidBatterySource : IBatterySource
 {
     private const int Input = 0, Feature = 2, CapsSize = 72;
-    private static readonly string[] Handled = { "vid_1532", "vid_3151", "{00001812", "{00001124" }; // own source or Bluetooth
+    private static readonly string[] Handled = { "vid_1532", "vid_3151", "vid_25a7&pid_fa7b", "vid_25a7&pid_fa7c",
+        "vid_320f&pid_5055", "vid_0d8c&pid_033b", "{00001812", "{00001124" }; // own source or Bluetooth
 
     public string Prefix { get { return "hid-"; } }
     public int IntervalSeconds { get { return 60; } }

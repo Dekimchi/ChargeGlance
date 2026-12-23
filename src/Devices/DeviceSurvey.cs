@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
-// Read-only description of connected devices, so support for a new one can be judged without this computer.
-// Nothing is sent to a device: only names, identifiers and the layout of its reports.
+// Description of connected devices, so support for a new one can be judged without this computer.
+// The search inside it sends the usual charge requests to supported devices; unknown ones are only described.
 internal static class DeviceSurvey
 {
     private const int Input = 0, Feature = 2, CapsSize = 72, FieldLimit = 40;
@@ -21,16 +21,24 @@ internal static class DeviceSurvey
         text.AppendLine();
 
         Discovery found = new DeviceHub().Discover();
-        text.AppendLine("Заряд прочитан:");
+        text.AppendLine("Найдены, прочерк значит, что заряд не получен:");
         if (found.Found.Count == 0) text.AppendLine("  нет");
         foreach (DeviceReading r in found.Found)
             text.AppendLine("  " + r.Name + "  " + r.Source + "  " + (r.Percent.HasValue ? r.Percent + "%" : "-")
                 + (r.Connected ? "" : "  не подключено"));
         text.AppendLine();
-        text.AppendLine("Заряд не прочитан:");
+        text.AppendLine("Остальные, без данных о заряде:");
         if (found.Others.Count == 0) text.AppendLine("  нет");
         foreach (string name in found.Others) text.AppendLine("  " + name);
         text.AppendLine();
+
+        List<string> answers = ProtocolTrace.Lines();
+        if (answers.Count > 0)
+        {
+            text.AppendLine("Ответы на запрос заряда:");
+            foreach (string line in answers) text.AppendLine("  " + line);
+            text.AppendLine();
+        }
 
         BluetoothSource.Describe(text);
         text.AppendLine();

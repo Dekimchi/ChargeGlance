@@ -295,6 +295,8 @@ internal static class BatteryTests
 
         var razer = RazerSource.Request(0x1F,0x80);
         Check(razer.Length == 91 && razer[89] == (0x02 ^ 0x07 ^ 0x80),"Razer request checksum");
+        Protocols();
+        Channel();
         var info = new byte[36];
         BitConverter.GetBytes(0x80000000u).CopyTo(info,0);
         BitConverter.GetBytes(50000).CopyTo(info,12);
@@ -307,6 +309,72 @@ internal static class BatteryTests
         Check(laptop.Percent == 25 && laptop.Health == 80 && laptop.Cycles == 321 && laptop.Charging == true,"laptop battery wear");
         Check(HidBatterySource.IsCharge(new HidBatterySource.Field { Page=6, Usage=0x20 }) &&
             !HidBatterySource.IsCharge(new HidBatterySource.Field { Page=1, Usage=0x30 }),"HID battery field");
+    }
+
+    private static byte[] Bytes(string hex, int length)
+    {
+        byte[] data = hex.Split(' ').Select(x => Convert.ToByte(x,16)).ToArray();
+        Array.Resize(ref data,length);
+        return data;
+    }
+
+    // A named pipe stands in for the device: requests and replies pass through the same overlapped calls.
+    private static void Channel()
+    {
+        string name = "chargeglance-test-" + Guid.NewGuid().ToString("N");
+        byte[] request = EvisionSource.Request(), answer = Bytes("04 20 00 1A 06 00 00 00 64 02",64), received = new byte[64];
+        using (var device = new System.IO.Pipes.NamedPipeServerStream(name,System.IO.Pipes.PipeDirection.InOut,1,
+            System.IO.Pipes.PipeTransmissionMode.Message,System.IO.Pipes.PipeOptions.Asynchronous))
+        {
+            var port = new HidPort { Path = @"\\.\pipe\" + name, Info = new HidInfo { InputLength = 64 } };
+            var work = System.Threading.Tasks.Task.Run(() =>
+            {
+                device.WaitForConnection();
+                device.Read(received,0,64); // the first request stays without an answer
+                device.Read(received,0,64);
+                device.Write(request,0,64); // echo
+                device.Write(answer,0,64);
+            });
+            using (HidChannel channel = HidChannel.Open(port,true))
+            {
+                byte[] reply = channel.Ask(() => channel.Write(request),r => EvisionSource.IsReply(r,request),2,400);
+                Check(reply != null && reply.SequenceEqual(answer) && received.SequenceEqual(request),"HID channel repeats the request and skips the echo");
+                Check(channel.Read(50) == null,"HID channel timeout");
+            }
+            work.Wait(2000);
+        }
+    }
+
+    // Replies marked "live" were captured from real devices by the projects listed in README.
+    private static void Protocols()
+    {
+        byte[] live40 = Bytes("09 04 00 00 00 02 28 00 00 00 00 00 00 00 00 00 1E",17);
+        byte[] live75 = Bytes("09 04 00 00 00 02 4B 00 00 00 00 00 00 00 00 00 FB",17);
+        byte[] ack = Bytes("09 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 4B",17);
+        Check(CompxSource.Request(CompxSource.Battery).SequenceEqual(Bytes("08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49",17)),"Compx request");
+        Check(CompxSource.IsReply(live40,4) && CompxSource.IsReply(live75,4) && !CompxSource.IsReply(ack,4),"Compx live replies");
+        live75[6] = 0x4A;
+        Check(!CompxSource.IsReply(live75,4),"Compx damaged reply");
+        Func<bool,byte,byte,byte,DeviceReading> mouse = (cable,link,level,charging) =>
+        {
+            var r = new DeviceReading();
+            CompxSource.Fill(r,cable,code => code == CompxSource.Link ? new byte[] { 9,3,0,0,0,1,link,0 } : new byte[] { 9,4,0,0,0,2,level,charging });
+            return r;
+        };
+        Check(mouse(false,1,40,0).Percent == 40 && mouse(false,1,40,0).Charging == false && mouse(false,1,95,1).Charging == true,"Compx charge");
+        Check(!mouse(false,0,40,0).Connected && mouse(true,0,40,1).Connected,"Compx stale charge of a switched off mouse");
+        Check(!mouse(false,1,0,0).Connected && !mouse(false,1,255,0).Connected,"Compx impossible charge");
+        Check(HidPort.Parent(@"\\?\hid#vid_25a7&pid_fa7c&mi_01&col05#8&1a2b&0&0004#{g}") == HidPort.Parent(@"\\?\HID#VID_25A7&PID_FA7C&MI_01&Col07#8&1a2b&0&0006#{g}")
+            && HidPort.Parent(@"\\?\hid#vid_25a7&pid_fa7c&mi_01&col05#8&1a2b&0&0004#{g}") != HidPort.Parent(@"\\?\hid#vid_25a7&pid_fa7c&mi_01&col07#8&9f9f&0&0006#{g}"),"channels of one receiver");
+
+        byte[] request = EvisionSource.Request();
+        Check(request[1] == request.Skip(3).Sum(b => b) && EvisionSource.IsReply(Bytes("04 20 00 1A 06 00 00 00 64 02",64),request),"Evision live reply");
+        Check(!EvisionSource.IsReply(request,request) && !EvisionSource.IsReply(Bytes("04 20 00 1A 06 00 00 FF 64 00",64),request),"Evision echo and error");
+
+        request = LunacySource.Request();
+        Func<string,DeviceReading> headset = hex => { var r = new DeviceReading(); LunacySource.Fill(r,Bytes(hex,64)); return r; };
+        Check(headset("55 65 50 02").Percent == 80 && headset("55 65 50 02").Charging == false && headset("55 65 50 03").Charging == true,"headset live replies");
+        Check(!LunacySource.IsReply(request,request) && !headset("55 65 50 1A").Connected && !headset("55 65 00 00").Connected,"headset echo and sleep");
     }
 
     private static void Pump(int ms)
@@ -389,7 +457,10 @@ internal static class BatteryTests
             Check(!installer.Installed && !registered() && !File.Exists(installer.Shortcut) && File.Exists(Path.Combine(folder,"settings.txt")),"removal keeps data by default");
             installer.Install(files(3),true);
             installer.Uninstall(true);
-            Check(Directory.GetFiles(folder).Single().EndsWith("foreign.doc") && !installer.AutoStart,"full removal leaves foreign files");
+            // A deleted file stays listed while another process, such as an antivirus, still has it open.
+            for (int i = 0; i < 40 && Directory.GetFiles(folder).Length > 1; i++) System.Threading.Thread.Sleep(50);
+            string left = string.Join(", ",Directory.GetFiles(folder).Select(Path.GetFileName));
+            Check(left == "foreign.doc" && !installer.AutoStart,"full removal leaves foreign files" + (left == "foreign.doc" ? "" : ": " + left));
 
             string before = Path.Combine(StateStore.Root,"before");
             Directory.CreateDirectory(Path.Combine(before,"logs"));
@@ -420,6 +491,8 @@ internal static class BatteryTests
         source.Next.Add(Reading("bt-pad","Xbox Wireless Controller",DeviceKind.Gamepad,18,true,null));
         source.Next.Add(Reading("bt-viper","Razer Viper Ultimate",DeviceKind.Mouse,83,true,true));
         source.Next.Add(Reading("bt-phone","iPhone",DeviceKind.Phone,61,false,null));
+        source.Next.Add(new DeviceReading { Key="bt-mouse", Name="Беспроводная мышь", Source="Приёмник 2,4 ГГц", Kind=DeviceKind.Mouse });
+        source.Next.Add(new DeviceReading { Key="bt-lunacy", Name="Lunacy Louder", Source="Приёмник 2,4 ГГц", Kind=DeviceKind.Headset, Note=LunacySource.Warning });
         hub.Add(new DeviceReading { Key="am", Name="AM Infinity 8K", Source="Angry Miao", Kind=DeviceKind.Mouse });
         for (int i=0; i<3; i++) hub.Add(source.Next[i]);
         hub.Edit("bt-xm5",d => { d.Drain.Points=60; d.Drain.Seconds=60*1000; });
@@ -449,8 +522,10 @@ internal static class BatteryTests
         window.Height = 1250;
         Shot(window,"device",preview);
         window.Height = 720;
+        window.Height = 1100;
         window.ShowAdd();
         Shot(window,"add",preview);
+        window.Height = 720;
         window.ShowSettings();
         Shot(window,"settings",preview);
         window.ShowDiagnostics();
