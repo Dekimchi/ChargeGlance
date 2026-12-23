@@ -203,7 +203,10 @@ internal sealed class MainWindow : Window
         var header = Ui.Margin(Ui.Columns(Ui.Star, GridLength.Auto).Put(title, 0).Put(again, 1), 0, 0, 0, 18);
         Discovery shown = null;
         bool first = true, wasSearching = false;
-        Page(0, Ui.Stack(header, list, others), delegate
+        var survey = Ui.Stack(
+            Ui.Margin(Ui.Button("Сохранить сведения об устройствах", null, SaveSurvey), 0, 18, 0, 8),
+            Ui.Paragraph("Файл описывает подключённые устройства и нужен, чтобы добавить поддержку нового. Журнала и истории заряда в нём нет.", "Muted", 12.5));
+        Page(0, Ui.Stack(header, list, others, survey), delegate
         {
             again.IsEnabled = !searching;
             if (!first && shown == found && wasSearching == searching) return;
@@ -489,7 +492,8 @@ internal sealed class MainWindow : Window
         Button debug = null;
         debug = Ui.Button("Подробный журнал на 15 минут", null, delegate { AppSettings.Logging = LogMode.Debug; update(); });
         var buttons = new WrapPanel();
-        foreach (Button b in new[] { Ui.Button("Открыть папку журналов", null, OpenLogs), Ui.Button("Сохранить отчёт", null, Export), debug })
+        foreach (Button b in new[] { Ui.Button("Открыть папку журналов", null, OpenLogs), Ui.Button("Сохранить отчёт", null, Export),
+            Ui.Button("Сохранить сведения об устройствах", null, SaveSurvey), debug })
             buttons.Children.Add(Ui.Margin(b, 0, 0, 8, 8));
         Page(2, Ui.Stack(Header("Диагностика"), buttons, Ui.Margin((FrameworkElement)Section("Связь", am), 0, 8, 0, 14), Section("Журнал", totals), Section("Последние события", events)), delegate
         {
@@ -536,6 +540,21 @@ internal sealed class MainWindow : Window
     private void OpenLogs()
     {
         try { Directory.CreateDirectory(Journal.Folder); Process.Start("explorer.exe", "\"" + Journal.Folder + "\""); }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async void SaveSurvey()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = "chargeglance-devices-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".txt",
+            Filter = "Текст (*.txt)|*.txt", Title = "Сведения об устройствах: имена и описания, без журнала и истории" };
+        if (dialog.ShowDialog(this) != true) return;
+        string path = dialog.FileName;
+        try
+        {
+            string text = await Task.Run(() => DeviceSurvey.Text());
+            File.WriteAllText(path, text, new System.Text.UTF8Encoding(true));
+            footer.Text = "Сведения сохранены";
+        }
         catch (Exception ex) { ShowError(ex); }
     }
 

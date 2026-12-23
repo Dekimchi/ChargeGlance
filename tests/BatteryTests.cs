@@ -181,6 +181,16 @@ internal static class BatteryTests
         Check(s.ThresholdMinutes > 0 && s.ThresholdMinutes < s.MouseMinutes,"forecast to swap threshold");
     }
 
+    private static void Survey()
+    {
+        Check(DeviceSurvey.Interface(@"\\?\hid#vid_320F&pid_5055&mi_00#7&1a2b3c4d&0&0000#{guid}") == "vid_320f&pid_5055&mi_00", "survey drops the instance id");
+        Check(DeviceSurvey.Interface(@"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002045e_pid&02fd&col01#8&deadbeef&0&0000#{guid}")
+            == "vid&0002045e_pid&02fd", "survey hides a bluetooth address");
+        string text = DeviceSurvey.Text();
+        Check(text.StartsWith("ChargeGlance ") && text.Contains("HID:") && text.Contains("Bluetooth:")
+            && text.IndexOf("serial", StringComparison.OrdinalIgnoreCase) < 0, "device survey is readable");
+    }
+
     private static void History()
     {
         string path = Path.Combine(StateStore.Root,"replay.jsonl");
@@ -548,6 +558,7 @@ internal static class BatteryTests
             IdentityAndAlerts();
             Logs();
             History();
+            Survey();
             Devices();
             Windows(args.Contains("preview"));
             TrayActions();
