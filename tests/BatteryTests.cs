@@ -340,7 +340,8 @@ internal static class BatteryTests
                 byte[] reply = channel.Ask(() => channel.Write(request),r => EvisionSource.IsReply(r,request),2,400);
                 Check(reply != null && reply.SequenceEqual(answer) && received.SequenceEqual(request),"HID channel repeats the request and skips the echo");
                 Check(channel.Wrote && channel.LastReport != null && channel.LastReport.SequenceEqual(answer),"HID channel keeps the accepted frame");
-                Check(channel.Read(50) == null,"HID channel timeout");
+                Check(channel.Read(50) == null && channel.Error == 0
+                    && ProtocolTrace.Outcome(true,0,channel,null) == "кадр не принят: " + ProtocolTrace.Hex(answer),"HID channel timeout");
             }
             work.Wait(2000);
         }
@@ -373,9 +374,12 @@ internal static class BatteryTests
         Check(!EvisionSource.IsReply(request,request) && !EvisionSource.IsReply(Bytes("04 20 00 1A 06 00 00 FF 64 00",64),request),"Evision echo and error");
 
         request = LunacySource.Request();
+        byte[] command = LunacySource.Command();
         Func<string,DeviceReading> headset = hex => { var r = new DeviceReading(); LunacySource.Fill(r,Bytes(hex,64)); return r; };
+        Check(request[0] == 0x55 && command[0] == 0x41 && command[1] == 0x65 && command[2] == 0x01,"headset requests");
         Check(headset("55 65 50 02").Percent == 80 && headset("55 65 50 02").Charging == false && headset("55 65 50 03").Charging == true,"headset live replies");
-        Check(!LunacySource.IsReply(request,request) && !headset("55 65 50 1A").Connected && !headset("55 65 00 00").Connected,"headset echo and sleep");
+        Check(LunacySource.IsReply(Bytes("41 65 50 02",64),command) && headset("41 65 50 02").Percent == 80,"headset reply on the command channel");
+        Check(!LunacySource.IsReply(request,request) && !LunacySource.IsReply(command,command) && !headset("55 65 50 1A").Connected && !headset("55 65 00 00").Connected,"headset echo and sleep");
         Check(ProtocolTrace.Outcome(false,5,null,null) == "канал не открылся, ошибка 5","trace reports a channel that did not open");
         Check(ProtocolTrace.Outcome(true,0,null,Bytes("55 65 50 02",4)) == "55 65 50 02","trace keeps an accepted reply");
     }

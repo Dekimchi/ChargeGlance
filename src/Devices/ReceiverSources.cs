@@ -58,12 +58,14 @@ internal sealed class HidChannel : IDisposable
                 Error = Marshal.GetLastWin32Error();
                 if (Error != Pending) return null;
             }
+            Error = 0; // 997 means the read is waiting, not that it failed
             reading = true;
         }
         if (WaitForSingleObject(readEvent, (uint)Math.Max(0, milliseconds)) != 0) return null;
         reading = false;
         if (!GetOverlappedResult(handle, readState, out count, false) || count <= 0)
         { Error = Marshal.GetLastWin32Error(); return null; }
+        Error = 0;
         var report = new byte[count];
         Marshal.Copy(buffer, report, 0, count);
         return report;
@@ -86,6 +88,7 @@ internal sealed class HidChannel : IDisposable
             // Waits for the cancelled request too: the buffer must outlive it.
             Wrote = GetOverlappedResult(handle, writeState, out count, true);
             if (!Wrote) Error = Marshal.GetLastWin32Error();
+            else Error = 0;
             return Wrote;
         }
         finally { Marshal.FreeHGlobal(data); }
@@ -217,7 +220,7 @@ internal static class ProtocolTrace
         if (accepted != null) return Hex(accepted);
         if (channel != null && !channel.Wrote) return "запись не прошла, ошибка " + channel.Error;
         if (channel != null && channel.LastReport != null) return "кадр не принят: " + Hex(channel.LastReport);
-        if (channel != null && channel.Error != 0) return "чтение не удалось, ошибка " + channel.Error;
+        if (channel != null && channel.Error != 0 && channel.Error != 997) return "чтение не удалось, ошибка " + channel.Error;
         return "нет ответа";
     }
 
@@ -370,7 +373,7 @@ internal sealed class LunacySource : IBatterySource
     public List<DeviceReading> Read(List<string> others)
     {
         List<HidPort> ports = HidPort.Find("vid_0d8c&pid_033b");
-        HidPort port = Find();
+        HidPort port = Find(0xFF90);
         if (port == null)
         {
             HidPort.Unread(ports, others);
@@ -385,34 +388,82 @@ internal sealed class LunacySource : IBatterySource
     // The survey calls this too: the saved file has to show why the request produced no charge.
     internal static byte[] Probe()
     {
-        HidPort port = Find();
+        HidPort port = Find(0xFF90);
         return port == null ? null : Ask(port);
     }
 
-    private static HidPort Find()
+    private static HidPort Find(int page)
     {
-        return HidPort.Find("vid_0d8c&pid_033b").FirstOrDefault(p => p.Is(0xFF90, 1) && p.Info.InputLength == Length
+        return HidPort.Find("vid_0d8c&pid_033b").FirstOrDefault(p => p.Is(page, 1) && p.Info.InputLength == Length
             && p.Info.OutputLength == Length && p.Info.Name.StartsWith("Lunacy", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static byte[] Ask(HidPort port)
+    // FF90 stayed silent after a successful write. FF82 is the collection that declares an output report.
+    private static byte[] Ask(HidPort status)
     {
-        byte[] request = Request(), reply = null;
-        int error;
-        HidChannel channel = HidChannel.Open(port, true, out error);
+        byte[] reply = Exchange(status, null, Request(), "Lunacy 55 65");
+        if (reply != null) return reply;
+        HidPort command = Find(0xFF82);
+        return command == null ? null : Exchange(command, status, Command(), "Lunacy 41 65");
+    }
+
+    private static byte[] Exchange(HidPort command, HidPort status, byte[] request, string trace)
+    {
+        byte[] reply = null;
+        int error, listenError = 0;
+        HidChannel channel = HidChannel.Open(command, true, out error);
+        HidChannel listener = status == null ? null : HidChannel.Open(status, false, out listenError);
         try
         {
-            if (channel != null) reply = channel.Ask(() => channel.Write(request), r => IsReply(r, request), 1, 1500);
-            ProtocolTrace.Note("Lunacy 55 65", ProtocolTrace.Outcome(channel != null, error, channel, reply));
+            if (channel != null)
+            {
+                channel.Read(0);
+                if (listener != null) listener.Read(0);
+                if (channel.Write(request))
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (reply == null && clock.ElapsedMilliseconds < 1500)
+                    {
+                        reply = Take(channel, request);
+                        if (reply == null && listener != null) reply = Take(listener, Request());
+                        if (reply == null) System.Threading.Thread.Sleep(20);
+                    }
+                }
+            }
+            if (channel != null && channel.LastReport == null && listener != null) channel.LastReport = listener.LastReport;
+            ProtocolTrace.Note(trace, ProtocolTrace.Outcome(channel != null, error, channel, reply));
+            if (status != null && listener == null) ProtocolTrace.Note("Lunacy FF90", "канал ответа не открылся, ошибка " + listenError);
         }
-        finally { if (channel != null) channel.Dispose(); }
+        finally
+        {
+            if (channel != null) channel.Dispose();
+            if (listener != null) listener.Dispose();
+        }
         return reply;
+    }
+
+    private static byte[] Take(HidChannel channel, byte[] request)
+    {
+        byte[] report = channel.Read(30);
+        if (report == null) return null;
+        channel.LastReport = report;
+        return IsReply(report, request) ? report : null;
     }
 
     internal static byte[] Request()
     {
+        return Request(0x55);
+    }
+
+    internal static byte[] Command()
+    {
+        return Request(0x41);
+    }
+
+    private static byte[] Request(byte report)
+    {
         var data = new byte[Length];
-        data[0] = 0x55;
+        data[0] = report;
         data[1] = 0x65;
         data[2] = 0x01;
         return data;
@@ -420,7 +471,8 @@ internal sealed class LunacySource : IBatterySource
 
     internal static bool IsReply(byte[] report, byte[] request)
     {
-        return report.Length >= 4 && report[0] == 0x55 && report[1] == 0x65 && !report.SequenceEqual(request);
+        return report.Length >= 4 && request.Length > 0 && report[0] == request[0] && report[1] == 0x65
+            && !report.SequenceEqual(request);
     }
 
     // State: 0 external power, 2 on battery, 3 charging, 4 full, 1A headset asleep or out of range.
