@@ -4,9 +4,9 @@ $dir = Join-Path $env:LOCALAPPDATA 'ChargeGlance'
 $exe = Join-Path $dir 'ChargeGlance.exe'
 $names = @('ChargeGlance.exe', 'ChargeGlanceCli.exe')
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "No installed copy: $exe" }
-if ($PSScriptRoot -eq $dir) { throw 'Run from the build directory.' }
+$bin = Join-Path (Split-Path $PSScriptRoot) 'bin'
 foreach ($name in $names) {
-    $source = Join-Path $PSScriptRoot $name
+    $source = Join-Path $bin $name
     if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Build first: $name" }
 }
 $tray = @(Get-Process ChargeGlance -ErrorAction SilentlyContinue)
@@ -32,7 +32,7 @@ try {
     Get-ChildItem -LiteralPath $dir -Filter '*.txt' -File | Copy-Item -Destination $backup
     $replaced = $true
     foreach ($name in $names) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $dir -Force
+        Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $dir -Force
     }
     $app = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
     if ($app.WaitForExit(2500)) { throw "Tray startup failed: $($app.ExitCode)" }

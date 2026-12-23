@@ -1,4 +1,4 @@
-﻿Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing
 
 function Get-BitmapBytes([System.Drawing.Bitmap]$bmp) {
     $w = $bmp.Width
@@ -85,14 +85,15 @@ function New-AppBitmap([int]$size) {
     return $bmp
 }
 
-$outPath = Join-Path $PSScriptRoot 'app.ico'
+$assets = Join-Path (Split-Path $PSScriptRoot) 'assets'
+$outPath = Join-Path $assets 'app.ico'
 $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
 $images = @()
 
 foreach ($size in $sizes) {
     $bmp = New-AppBitmap $size
     if ($size -ge 256) {
-        $bmp.Save((Join-Path $PSScriptRoot 'app.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Save((Join-Path $assets 'app.png'), [System.Drawing.Imaging.ImageFormat]::Png)
         $ms = New-Object IO.MemoryStream
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
         $images += ,@($size, $ms.ToArray())

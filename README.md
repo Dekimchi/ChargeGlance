@@ -30,7 +30,7 @@
 | HID | устройства, объявившие стандартное поле заряда | на реальном устройстве не проверено |
 | Windows | ноутбуки и ИБП, вместе с остаточной ёмкостью и числом циклов | на реальном устройстве не проверено |
 
-Не поддерживаются устройства с закрытым протоколом (например, гарнитура Razer Barracuda X через USB-приёмник) и геймпады Xbox через фирменный адаптер. Программа перечисляет такие устройства на странице добавления. Чтобы поддержать новый протокол, нужен один класс `IBatterySource` в `BatterySources.cs`.
+Не поддерживаются устройства с закрытым протоколом (например, гарнитура Razer Barracuda X через USB-приёмник) и геймпады Xbox через фирменный адаптер. Программа перечисляет такие устройства на странице добавления. Чтобы поддержать новый протокол, нужен один класс `IBatterySource` в `src/Devices/BatterySources.cs`.
 
 ## Трей
 
@@ -72,10 +72,10 @@
 ## Командная строка
 
 ```powershell
-.\ChargeGlanceCli.exe --devices   # все найденные устройства и их заряд
-.\ChargeGlanceCli.exe --once      # один опрос AM Infinity
-.\ChargeGlanceCli.exe --analyze   # сводка по журналу
-.\ChargeGlanceCli.exe --replay [events.jsonl]   # сравнение моделей прогноза на записанной истории
+.\bin\ChargeGlanceCli.exe --devices   # все найденные устройства и их заряд
+.\bin\ChargeGlanceCli.exe --once      # один опрос AM Infinity
+.\bin\ChargeGlanceCli.exe --analyze   # сводка по журналу
+.\bin\ChargeGlanceCli.exe --replay [events.jsonl]   # сравнение моделей прогноза на записанной истории
 ```
 
 Эти команды не меняют настройки и историю.
@@ -97,20 +97,28 @@
 ```bat
 build.cmd test
 build.cmd
-powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Restart
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\update.ps1 -Restart
 ```
 
-`build.cmd test preview` дополнительно сохраняет снимки всех окон в `%TEMP%\battery-*.png`. `update.ps1` делает резервную копию программы и настроек в папку `backup-...`, заменяет файлы и запускает новую версию. Для отката закройте программу и верните файлы из этой папки.
+`build.cmd test preview` дополнительно сохраняет снимки всех окон в `%TEMP%\battery-*.png`. `tools\update.ps1` делает резервную копию программы и настроек в папку `backup-...`, заменяет файлы и запускает новую версию. Для отката закройте программу и верните файлы из этой папки.
 
-| Файл | Назначение |
-|---|---|
-| `BatterySources.cs` | чтение заряда: Bluetooth, Razer, HID, Windows |
-| `DeviceHub.cs` | список устройств, прогноз, уведомления, помесячный расход |
-| `BatteryReader.cs`, `BatteryMonitor.cs`, `RuntimeEstimator.cs`, `DockSwapCorrector.cs`, `ConnectionCache.cs` | AM Infinity |
-| `TrayApp.cs`, `TrayIcon.cs`, `FlyoutWindow.cs`, `MainWindow.cs`, `HistoryChart.cs`, `Ui.cs`, `Icons.cs`, `Theme.xaml` | интерфейс |
-| `make-icon.ps1` | рисует значок программы `app.ico` и `app.png` (`build.cmd icons`) |
-| `installer\Setup.cs` | установка, обновление и удаление |
-| `Journal.cs`, `HistoryData.cs`, `HistoryReport.cs`, `StateStore.cs` | журнал и хранение |
+Готовые программы появляются в `bin`, установщик в `dist`. В репозиторий эти папки не входят.
+
+## Структура
+
+```text
+src/
+  App/         запуск, цикл опроса, общие настройки
+  Devices/     чтение заряда (Bluetooth, Razer, HID, Windows) и список устройств
+  AmInfinity/  мышь AM Infinity: протокол, замена аккумуляторов, прогноз
+  Storage/     сохранение состояния, журнал, отчёты
+  UI/          окна, график, значок в трее, тема
+installer/     установка, обновление и удаление
+tests/         автоматические проверки
+assets/        значок программы и манифест
+tools/         рисование значка (build.cmd icons), обновление установленной копии
+docs/          снимки для README
+```
 
 ## Авторы
 
