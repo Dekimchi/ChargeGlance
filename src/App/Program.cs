@@ -20,6 +20,7 @@ internal static class Program
         bool analyze = false;
         bool replay = false;
         bool devices = false;
+        bool survey = false;
         string replayPath = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -31,6 +32,10 @@ internal static class Program
             else if (arg == "--devices")
             {
                 devices = true;
+            }
+            else if (arg == "--survey")
+            {
+                survey = true;
             }
             else if (arg == "--analyze")
             {
@@ -47,6 +52,7 @@ internal static class Program
                 Console.WriteLine("ChargeGlance.exe          tray");
                 Console.WriteLine("ChargeGlanceCli.exe --once");
                 Console.WriteLine("ChargeGlanceCli.exe --devices");
+                Console.WriteLine("ChargeGlanceCli.exe --survey");
                 Console.WriteLine("ChargeGlanceCli.exe --analyze");
                 Console.WriteLine("ChargeGlanceCli.exe --replay [events.jsonl]");
                 return;
@@ -57,10 +63,16 @@ internal static class Program
             }
         }
 
-        if (once || analyze || devices)
+        if (once || analyze || devices || survey)
         {
             StateStore.ReadOnly = true;
             HidNative.AllocConsole();
+            if (survey)
+            {
+                Console.OutputEncoding = System.Text.Encoding.UTF8;
+                Console.Write(DeviceSurvey.Text());
+                return;
+            }
             if (analyze)
             {
                 Environment.ExitCode = HistoryReport.Print(Console.Out, replay, replayPath);

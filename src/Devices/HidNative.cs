@@ -109,6 +109,9 @@ internal static class HidNative
     [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool HidD_GetProductString(IntPtr hidDeviceObject, StringBuilder buffer, int bufferBytes);
 
+    [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool HidD_GetManufacturerString(IntPtr hidDeviceObject, StringBuilder buffer, int bufferBytes);
+
     [DllImport("hid.dll", SetLastError = true)]
     public static extern bool HidD_GetInputReport(IntPtr hidDeviceObject, byte[] reportBuffer, int reportBufferLength);
 

@@ -133,6 +133,25 @@ internal sealed class BluetoothSource : IBatterySource
         return result;
     }
 
+    // Read-only listing for the device survey: no battery query beyond the property Windows already stores.
+    internal static void Describe(StringBuilder text)
+    {
+        var source = new BluetoothSource();
+        var silent = new List<string>();
+        List<DeviceReading> found = source.Read(silent);
+        text.AppendLine("Bluetooth:");
+        if (found.Count == 0 && silent.Count == 0) text.AppendLine("  устройств нет или Bluetooth выключен");
+        foreach (DeviceReading r in found)
+            text.AppendLine("  " + r.Name + "  заряд " + (r.Percent.HasValue ? r.Percent + "%" : "нет")
+                + (r.Connected ? "  на связи" : "  не подключено"));
+        foreach (string name in silent)
+        {
+            string plain = name.EndsWith(" (Bluetooth)") ? name.Substring(0, name.Length - " (Bluetooth)".Length) : name;
+            if (found.Any(r => r.Name == plain)) continue;
+            text.AppendLine("  " + name + "  заряд Windows не хранит");
+        }
+    }
+
     private static string[] Ids(string enumerator)
     {
         int length;

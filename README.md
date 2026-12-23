@@ -73,12 +73,13 @@
 
 ```powershell
 .\bin\ChargeGlanceCli.exe --devices   # все найденные устройства и их заряд
+.\bin\ChargeGlanceCli.exe --survey    # описание устройств: имена, идентификаторы, поля отчётов
 .\bin\ChargeGlanceCli.exe --once      # один опрос AM Infinity
 .\bin\ChargeGlanceCli.exe --analyze   # сводка по журналу
 .\bin\ChargeGlanceCli.exe --replay [events.jsonl]   # сравнение моделей прогноза на записанной истории
 ```
 
-Эти команды не меняют настройки и историю.
+Эти команды не меняют настройки и историю. `--survey` ничего не отправляет устройствам и не записывает серийные номера. Тот же файл сохраняется кнопкой «Сохранить сведения об устройствах» на странице добавления и в диагностике.
 
 ## Установщик
 
@@ -109,7 +110,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\update.ps1 -Restart
 ```text
 src/
   App/         запуск, цикл опроса, общие настройки
-  Devices/     чтение заряда (Bluetooth, Razer, HID, Windows) и список устройств
+  Devices/     чтение заряда (Bluetooth, Razer, HID, Windows), список устройств и их описание
   AmInfinity/  мышь AM Infinity: протокол, замена аккумуляторов, прогноз
   Storage/     сохранение состояния, журнал, отчёты
   UI/          окна, график, значок в трее, тема
