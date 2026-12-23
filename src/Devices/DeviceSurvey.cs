@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 // The search inside it sends the usual charge requests to supported devices; unknown ones are only described.
 internal static class DeviceSurvey
 {
-    private const int Input = 0, Feature = 2, CapsSize = 72, FieldLimit = 40;
+    private const int Input = 0, Output = 1, Feature = 2, CapsSize = 72, FieldLimit = 40;
 
     internal static string Text()
     {
@@ -21,6 +21,8 @@ internal static class DeviceSurvey
         text.AppendLine();
 
         Discovery found = new DeviceHub().Discover();
+        // Search does not ask Lunacy: the request is experimental. The saved file still needs the outcome.
+        if (found.Found.Any(r => r.Key.StartsWith("lunacy-"))) LunacySource.Probe();
         text.AppendLine("Найдены, прочерк значит, что заряд не получен:");
         if (found.Found.Count == 0) text.AppendLine("  нет");
         foreach (DeviceReading r in found.Found)
@@ -98,6 +100,7 @@ internal static class DeviceSurvey
                     + ", отчёты: вход " + caps.InputReportByteLength + ", выход " + caps.OutputReportByteLength
                     + ", feature " + caps.FeatureReportByteLength);
                 Fields(text, preparsed, Input, "вход");
+                Fields(text, preparsed, Output, "выход");
                 Fields(text, preparsed, Feature, "feature");
             }
             finally

@@ -27,11 +27,23 @@ internal sealed class HidChannel : IDisposable
         buffer = Marshal.AllocHGlobal(length);
     }
 
+    internal int Error;          // Win32 error of the last failed open, write or read
+    internal bool Wrote;
+    internal byte[] LastReport;  // last report that arrived, including one the check rejected
+
     internal static HidChannel Open(HidPort port, bool write)
+    {
+        int error;
+        return Open(port, write, out error);
+    }
+
+    internal static HidChannel Open(HidPort port, bool write, out int error)
     {
         IntPtr handle = HidNative.CreateFile(port.Path, HidNative.GENERIC_READ | (write ? HidNative.GENERIC_WRITE : 0),
             HidNative.FILE_SHARE_READ | HidNative.FILE_SHARE_WRITE, IntPtr.Zero, HidNative.OPEN_EXISTING, Overlapped, IntPtr.Zero);
-        return handle == HidNative.InvalidHandle || handle == IntPtr.Zero ? null : new HidChannel(handle, port.Info.InputLength);
+        if (handle == HidNative.InvalidHandle || handle == IntPtr.Zero) { error = Marshal.GetLastWin32Error(); return null; }
+        error = 0;
+        return new HidChannel(handle, port.Info.InputLength);
     }
 
     // Null: nothing arrived in time. The read stays posted and is picked up by the next call.
@@ -41,12 +53,17 @@ internal sealed class HidChannel : IDisposable
         if (!reading)
         {
             Prepare(readState, readEvent);
-            if (!ReadFile(handle, buffer, length, IntPtr.Zero, readState) && Marshal.GetLastWin32Error() != Pending) return null;
+            if (!ReadFile(handle, buffer, length, IntPtr.Zero, readState))
+            {
+                Error = Marshal.GetLastWin32Error();
+                if (Error != Pending) return null;
+            }
             reading = true;
         }
         if (WaitForSingleObject(readEvent, (uint)Math.Max(0, milliseconds)) != 0) return null;
         reading = false;
-        if (!GetOverlappedResult(handle, readState, out count, false) || count <= 0) return null;
+        if (!GetOverlappedResult(handle, readState, out count, false) || count <= 0)
+        { Error = Marshal.GetLastWin32Error(); return null; }
         var report = new byte[count];
         Marshal.Copy(buffer, report, 0, count);
         return report;
@@ -60,10 +77,16 @@ internal sealed class HidChannel : IDisposable
         {
             Marshal.Copy(report, 0, data, report.Length);
             Prepare(writeState, writeEvent);
-            if (!WriteFile(handle, data, report.Length, IntPtr.Zero, writeState) && Marshal.GetLastWin32Error() != Pending) return false;
+            if (!WriteFile(handle, data, report.Length, IntPtr.Zero, writeState))
+            {
+                Error = Marshal.GetLastWin32Error();
+                if (Error != Pending) { Wrote = false; return false; }
+            }
             if (WaitForSingleObject(writeEvent, 1000) != 0) CancelIoEx(handle, writeState);
             // Waits for the cancelled request too: the buffer must outlive it.
-            return GetOverlappedResult(handle, writeState, out count, true);
+            Wrote = GetOverlappedResult(handle, writeState, out count, true);
+            if (!Wrote) Error = Marshal.GetLastWin32Error();
+            return Wrote;
         }
         finally { Marshal.FreeHGlobal(data); }
     }
@@ -71,6 +94,7 @@ internal sealed class HidChannel : IDisposable
     // Sends a request and returns the first report the check accepts.
     internal byte[] Ask(Func<bool> send, Func<byte[], bool> accept, int attempts, int milliseconds)
     {
+        LastReport = null;
         for (int i = 0; i < attempts; i++)
         {
             if (!send()) return null;
@@ -83,6 +107,7 @@ internal sealed class HidChannel : IDisposable
                     if (!reading) break; // the device is gone
                     continue;
                 }
+                LastReport = report;
                 if (accept(report)) return report;
             }
         }
@@ -175,8 +200,25 @@ internal static class ProtocolTrace
 
     internal static void Set(string request, byte[] reply)
     {
-        string text = reply == null ? "нет ответа" : BitConverter.ToString(reply, 0, Math.Min(reply.Length, 20)).Replace('-', ' ');
-        lock (last) last[request] = text;
+        Note(request, reply == null ? "нет ответа" : Hex(reply));
+    }
+
+    internal static void Note(string request, string text) { lock (last) last[request] = text; }
+
+    internal static string Hex(byte[] report)
+    {
+        return BitConverter.ToString(report, 0, Math.Min(report.Length, 20)).Replace('-', ' ');
+    }
+
+    // Why a charge request produced no accepted reply: the channel, the write, or the raw frame.
+    internal static string Outcome(bool opened, int openError, HidChannel channel, byte[] accepted)
+    {
+        if (!opened) return "канал не открылся, ошибка " + openError;
+        if (accepted != null) return Hex(accepted);
+        if (channel != null && !channel.Wrote) return "запись не прошла, ошибка " + channel.Error;
+        if (channel != null && channel.LastReport != null) return "кадр не принят: " + Hex(channel.LastReport);
+        if (channel != null && channel.Error != 0) return "чтение не удалось, ошибка " + channel.Error;
+        return "нет ответа";
     }
 
     internal static List<string> Lines() { lock (last) return last.Select(p => p.Key + ": " + p.Value).ToList(); }
@@ -328,8 +370,7 @@ internal sealed class LunacySource : IBatterySource
     public List<DeviceReading> Read(List<string> others)
     {
         List<HidPort> ports = HidPort.Find("vid_0d8c&pid_033b");
-        HidPort port = ports.FirstOrDefault(p => p.Is(0xFF90, 1) && p.Info.InputLength == Length
-            && p.Info.OutputLength == Length && p.Info.Name.StartsWith("Lunacy", StringComparison.OrdinalIgnoreCase));
+        HidPort port = Find();
         if (port == null)
         {
             HidPort.Unread(ports, others);
@@ -337,15 +378,35 @@ internal sealed class LunacySource : IBatterySource
         }
         var reading = new DeviceReading { Key = Prefix + "033b", Name = port.Info.Name, Source = "Приёмник 2,4 ГГц", Kind = DeviceKind.Headset,
             Note = Warning };
-        if (others == null)
-        {
-            byte[] request = Request(), reply;
-            using (HidChannel channel = HidChannel.Open(port, true))
-                reply = channel == null ? null : channel.Ask(() => channel.Write(request), r => IsReply(r, request), 1, 1500);
-            ProtocolTrace.Set("Lunacy 55 65", reply);
-            Fill(reading, reply);
-        }
+        if (others == null) Fill(reading, Ask(port));
         return new List<DeviceReading> { reading };
+    }
+
+    // The survey calls this too: the saved file has to show why the request produced no charge.
+    internal static byte[] Probe()
+    {
+        HidPort port = Find();
+        return port == null ? null : Ask(port);
+    }
+
+    private static HidPort Find()
+    {
+        return HidPort.Find("vid_0d8c&pid_033b").FirstOrDefault(p => p.Is(0xFF90, 1) && p.Info.InputLength == Length
+            && p.Info.OutputLength == Length && p.Info.Name.StartsWith("Lunacy", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static byte[] Ask(HidPort port)
+    {
+        byte[] request = Request(), reply = null;
+        int error;
+        HidChannel channel = HidChannel.Open(port, true, out error);
+        try
+        {
+            if (channel != null) reply = channel.Ask(() => channel.Write(request), r => IsReply(r, request), 1, 1500);
+            ProtocolTrace.Note("Lunacy 55 65", ProtocolTrace.Outcome(channel != null, error, channel, reply));
+        }
+        finally { if (channel != null) channel.Dispose(); }
+        return reply;
     }
 
     internal static byte[] Request()

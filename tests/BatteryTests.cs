@@ -339,6 +339,7 @@ internal static class BatteryTests
             {
                 byte[] reply = channel.Ask(() => channel.Write(request),r => EvisionSource.IsReply(r,request),2,400);
                 Check(reply != null && reply.SequenceEqual(answer) && received.SequenceEqual(request),"HID channel repeats the request and skips the echo");
+                Check(channel.Wrote && channel.LastReport != null && channel.LastReport.SequenceEqual(answer),"HID channel keeps the accepted frame");
                 Check(channel.Read(50) == null,"HID channel timeout");
             }
             work.Wait(2000);
@@ -375,6 +376,8 @@ internal static class BatteryTests
         Func<string,DeviceReading> headset = hex => { var r = new DeviceReading(); LunacySource.Fill(r,Bytes(hex,64)); return r; };
         Check(headset("55 65 50 02").Percent == 80 && headset("55 65 50 02").Charging == false && headset("55 65 50 03").Charging == true,"headset live replies");
         Check(!LunacySource.IsReply(request,request) && !headset("55 65 50 1A").Connected && !headset("55 65 00 00").Connected,"headset echo and sleep");
+        Check(ProtocolTrace.Outcome(false,5,null,null) == "канал не открылся, ошибка 5","trace reports a channel that did not open");
+        Check(ProtocolTrace.Outcome(true,0,null,Bytes("55 65 50 02",4)) == "55 65 50 02","trace keeps an accepted reply");
     }
 
     private static void Pump(int ms)
