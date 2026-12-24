@@ -238,12 +238,14 @@ internal static class BatteryTests
     {
         internal List<DeviceReading> Next = new List<DeviceReading>();
         internal int Reads;
+        internal string Quiet;
         public string Prefix { get { return "bt-"; } }
         public int IntervalSeconds { get { return 15; } }
         public List<DeviceReading> Read(List<string> others)
         {
             Reads++;
             if (others != null) others.Add("Проводная клавиатура");
+            if (others != null && Quiet != null) others.Add(Quiet);
             return Next;
         }
     }
@@ -292,6 +294,13 @@ internal static class BatteryTests
         hub.Remove("bt-1");
         Check(new DeviceHub(new IBatterySource[]{source}).Snapshot().Count == 0,"device removed");
         Check(hub.Discover().Others.Single() == "Проводная клавиатура","devices without charge listed");
+        source.Next.Add(Reading("bt-pad","Xbox Wireless Controller",DeviceKind.Gamepad,100,true,null));
+        source.Quiet = "Xbox Wireless Controller (Bluetooth)";
+        Check(hub.Discover().Others.Contains("Xbox Wireless Controller (Bluetooth)"),"same name does not hide the second pad");
+        source.Next.Clear();
+        source.Quiet = null;
+        Check(XboxBattery.Percent(2,1) == 20 && XboxBattery.Percent(0,1) == null && XboxBattery.Match(1,new List<int>{20}) == 20
+            && XboxBattery.Match(2,new List<int>{20,55}) == null && XboxBattery.Note(20) == "уровень Xbox: низкий","xbox coarse battery level");
 
         var razer = RazerSource.Request(0x1F,0x80);
         Check(razer.Length == 91 && razer[89] == (0x02 ^ 0x07 ^ 0x80),"Razer request checksum");

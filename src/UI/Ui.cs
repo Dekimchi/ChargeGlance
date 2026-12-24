@@ -87,12 +87,13 @@ internal sealed class BatteryRow
     internal static BatteryRow From(TrackedDevice d)
     {
         var row = new BatteryRow { Key = d.Key, Name = d.Name, Glyph = Glyphs.For(d.Kind), Percent = d.Percent,
-            Connected = d.Connected, Charging = d.IsCharging, Threshold = d.Threshold };
+            Connected = d.Connected, Charging = d.IsCharging, Approximate = d.Approximate, Threshold = d.Threshold };
         if (!d.Connected)
         {
             string last = ConnectionCache.FormatLastRead(d.LastSeen);
             row.Status = "не подключено" + (last == null ? "" : " · " + last);
         }
+        else if (d.Approximate && d.Percent.HasValue) row.Status = XboxBattery.Note(d.Percent.Value);
         else if (d.Charging == true)
         {
             row.Status = d.Percent >= 100 ? "заряжено" : "зарядка" + (d.MinutesToFull.HasValue ? " · " + RuntimeEstimator.Format(d.MinutesToFull.Value) : "");

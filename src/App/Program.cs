@@ -193,7 +193,7 @@ internal static class Program
         Discovery found = new DeviceHub().Discover();
         foreach (DeviceReading r in found.Found)
             Console.WriteLine("{0}  {1}  [{2}, {3}]  {4}  {5}{6}", r.Key, r.Name, r.Source, r.Kind,
-                r.Percent.HasValue ? r.Percent + "%" : "-", r.Connected ? "connected" : "last known",
+                r.Percent.HasValue ? (r.Approximate ? "≈" : "") + r.Percent + "%" : "-", r.Connected ? "connected" : "last known",
                 r.Charging == true ? ", charging" : "");
         Console.WriteLine("No charge data: " + string.Join(", ", found.Others));
     }

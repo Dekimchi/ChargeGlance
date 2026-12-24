@@ -39,7 +39,7 @@ internal sealed class TrackedDevice
     internal DateTime Added, LastSeen;
     internal int? Percent, Health, Cycles;
     internal bool? Charging;
-    internal bool Connected;
+    internal bool Connected, Approximate;
     internal RateModel Drain = new RateModel(), Charge = new RateModel();
 
     // Runtime only.
@@ -51,7 +51,7 @@ internal sealed class TrackedDevice
 
     internal bool IsAm { get { return Key == AmKey; } }
     internal bool IsCharging { get { return Connected && Charging == true && Percent < 100; } }
-    internal int? MinutesLeft { get { return Connected && Charging != true && Direction <= 0 && Percent.HasValue ? Drain.Minutes(Percent.Value) : null; } }
+    internal int? MinutesLeft { get { return Connected && !Approximate && Charging != true && Direction <= 0 && Percent.HasValue ? Drain.Minutes(Percent.Value) : null; } }
     internal int? MinutesToFull { get { return IsCharging ? Charge.Minutes(100 - Percent.Value) : null; } }
 
     internal TrackedDevice Copy()
@@ -112,7 +112,8 @@ internal sealed class DeviceHub
         var d = new TrackedDevice { Key = key, Name = name, Added = StateStore.Timestamp(data, "addedUtc"),
             LastSeen = StateStore.Timestamp(data, "seenUtc"), Percent = StateStore.Number(data, "percent", 0, 100),
             Threshold = StateStore.Number(data, "threshold", 5, 50) ?? 20,
-            AlertLow = StateStore.Number(data, "alertLow", 0, 1) != 0, AlertFull = StateStore.Number(data, "alertFull", 0, 1) != 0 };
+            AlertLow = StateStore.Number(data, "alertLow", 0, 1) != 0, AlertFull = StateStore.Number(data, "alertFull", 0, 1) != 0,
+            Approximate = StateStore.Number(data, "approx", 0, 1) == 1 };
         d.Source = data.TryGetValue("source", out text) ? text : "";
         DeviceKind kind;
         if (data.TryGetValue("kind", out text) && Enum.TryParse(text, out kind) && Enum.IsDefined(typeof(DeviceKind), kind)) d.Kind = kind;
@@ -140,7 +141,7 @@ internal sealed class DeviceHub
         d.SavedAt = now;
         d.Dirty = !StateStore.Save(FileName(d.Key), "key", d.Key, "name", d.Name, "source", d.Source, "kind", d.Kind,
             "addedUtc", d.Added.Ticks, "seenUtc", d.LastSeen.Ticks, "percent", d.Percent, "threshold", d.Threshold,
-            "alertLow", d.AlertLow ? 1 : 0, "alertFull", d.AlertFull ? 1 : 0,
+            "alertLow", d.AlertLow ? 1 : 0, "alertFull", d.AlertFull ? 1 : 0, "approx", d.Approximate ? 1 : 0,
             "drainPoints", d.Drain.Points, "drainSeconds", d.Drain.Seconds,
             "chargePoints", d.Charge.Points, "chargeSeconds", d.Charge.Seconds);
     }
@@ -205,8 +206,10 @@ internal sealed class DeviceHub
             catch (Exception ex) { Journal.Failure("discover:" + source.Prefix, ex); }
         }
         var names = result.Found.Select(f => f.Name).ToList();
-        var others = result.Others.Distinct().Where(o => !names.Any(n => o.StartsWith(n, StringComparison.OrdinalIgnoreCase)
-            || (n.StartsWith("AM Infinity") && o.StartsWith("AM INFINITY")))).OrderBy(o => o).ToList();
+        // A Bluetooth name is kept even when another device already uses it: two pads are often both "Xbox Wireless Controller".
+        var others = result.Others.Distinct().Where(o => !names.Any(n =>
+            (n.StartsWith("AM Infinity") && o.StartsWith("AM INFINITY"))
+            || (o.IndexOf("(Bluetooth", StringComparison.OrdinalIgnoreCase) < 0 && o.StartsWith(n, StringComparison.OrdinalIgnoreCase)))).OrderBy(o => o).ToList();
         result.Others.Clear();
         result.Others.AddRange(others);
         return result;
@@ -262,7 +265,8 @@ internal sealed class DeviceHub
         if (live) { d.LastSeen = now; d.LastPoll = now; d.Dirty = true; }
         else d.LastPoll = DateTime.MinValue;
 
-        if (!continuous) { d.EdgeAt = DateTime.MinValue; d.Direction = 0; }
+        if (r != null) d.Approximate = r.Approximate;
+        if (!continuous || d.Approximate) { d.EdgeAt = DateTime.MinValue; d.Direction = 0; }
         else
         {
             int delta = d.Percent.Value - before.Value;
@@ -298,10 +302,10 @@ internal sealed class DeviceHub
             d.WarnedAt = level;
             int? left = d.MinutesLeft;
             notices.Add(new Notice { Key = d.Key, Type = "low", Title = d.Name,
-                Text = "Осталось " + percent + "%" + (left.HasValue ? ", " + RuntimeEstimator.Format(left.Value) : "") });
+                Text = d.Approximate ? "Низкий заряд" : "Осталось " + percent + "%" + (left.HasValue ? ", " + RuntimeEstimator.Format(left.Value) : "") });
         }
         if (d.AlertFull && percent == 100 && before.HasValue && before < 100)
-            notices.Add(new Notice { Key = d.Key, Type = "full", Title = d.Name, Text = "Заряжено до 100%" });
+            notices.Add(new Notice { Key = d.Key, Type = "full", Title = d.Name, Text = d.Approximate ? "Заряд полный" : "Заряжено до 100%" });
     }
 
     private static void Sample(TrackedDevice d, DateTime now)

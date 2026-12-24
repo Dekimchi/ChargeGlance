@@ -15,6 +15,7 @@ internal sealed class DeviceReading
     internal int? Percent, Health, Cycles;
     internal bool? Charging;       // null: the source does not report it
     internal bool Connected;       // false: Percent is the last value known to Windows, if any
+    internal bool Approximate;     // Xbox reports only empty / low / medium / full
     internal DateTime? LastSeen;
 }
 
@@ -76,7 +77,7 @@ internal sealed class BluetoothSource : IBatterySource
     private sealed class Group
     {
         internal string Name;
-        internal bool Connected, FromRoot;
+        internal bool Connected, FromRoot, Approximate;
         internal int? Percent;
         internal int Rank = -1;
         internal uint Class;
@@ -121,20 +122,46 @@ internal sealed class BluetoothSource : IBatterySource
                 if (rank > g.Rank) { g.Rank = rank; g.Percent = charge[0]; }
             }
 
+        FillXboxLevel(groups);
+
         var result = new List<DeviceReading>();
-        foreach (var pair in groups)
+        var used = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in groups.OrderBy(p => p.Value.Approximate ? 1 : 0).ThenBy(p => p.Key))
         {
             Group g = pair.Value;
             if (g.Name == null || !g.FromRoot) continue;
             if (g.Percent.HasValue)
-                result.Add(new DeviceReading { Key = Prefix + pair.Key.ToString("N"), Name = g.Name, Source = "Bluetooth",
-                    Kind = BatterySources.GuessKind(g.Name, g.Class), Percent = g.Percent, Connected = g.Connected, LastSeen = g.Seen });
-            else if (others != null) others.Add(g.Name + " (Bluetooth)");
+                result.Add(new DeviceReading { Key = Prefix + pair.Key.ToString("N"), Name = Unique(used, g.Name), Source = "Bluetooth",
+                    Kind = BatterySources.GuessKind(g.Name, g.Class), Percent = g.Percent, Connected = g.Connected,
+                    Approximate = g.Approximate, LastSeen = g.Seen,
+                    Note = g.Approximate ? XboxBattery.Note(g.Percent.Value) : null });
+            else if (others != null) others.Add(Unique(used, g.Name + " (Bluetooth)"));
         }
         return result;
     }
 
-    // Read-only listing for the device survey: no battery query beyond the property Windows already stores.
+    // Two pads often share the Windows name. The second one keeps its own row.
+    private static string Unique(Dictionary<string, int> used, string name)
+    {
+        int n;
+        used.TryGetValue(name, out n);
+        used[name] = n + 1;
+        return n == 0 ? name : name + " " + (n + 1);
+    }
+
+    // The first Xbox One S revision over Bluetooth has no Windows percentage. XInput still has a coarse level,
+    // and it is used only when exactly one such pad and exactly one XInput level are present.
+    private static void FillXboxLevel(Dictionary<Guid, Group> groups)
+    {
+        var silent = groups.Values.Where(g => g.Connected && !g.Percent.HasValue && g.FromRoot && g.Name != null
+            && g.Name.IndexOf("xbox", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        int? level = XboxBattery.Match(silent.Count, XboxBattery.Levels());
+        if (!level.HasValue) return;
+        silent[0].Percent = level;
+        silent[0].Approximate = true;
+    }
+
+    // Listing for the device survey. A pad without a Windows percentage may still have the coarse Xbox level.
     internal static void Describe(StringBuilder text)
     {
         var source = new BluetoothSource();
@@ -143,14 +170,10 @@ internal sealed class BluetoothSource : IBatterySource
         text.AppendLine("Bluetooth:");
         if (found.Count == 0 && silent.Count == 0) text.AppendLine("  устройств нет или Bluetooth выключен");
         foreach (DeviceReading r in found)
-            text.AppendLine("  " + r.Name + "  заряд " + (r.Percent.HasValue ? r.Percent + "%" : "нет")
+            text.AppendLine("  " + r.Name + "  заряд " + (r.Percent.HasValue ? (r.Approximate ? "≈" : "") + r.Percent + "%" : "нет")
                 + (r.Connected ? "  на связи" : "  не подключено"));
         foreach (string name in silent)
-        {
-            string plain = name.EndsWith(" (Bluetooth)") ? name.Substring(0, name.Length - " (Bluetooth)".Length) : name;
-            if (found.Any(r => r.Name == plain)) continue;
             text.AppendLine("  " + name + "  заряд Windows не хранит");
-        }
     }
 
     private static string[] Ids(string enumerator)
@@ -163,6 +186,7 @@ internal sealed class BluetoothSource : IBatterySource
     }
 
     private static bool Flag(byte[] value) { return value != null && value.Length > 0 && value[0] != 0; }
+
     private static string Text(byte[] value)
     {
         string text = value == null ? "" : Encoding.Unicode.GetString(value).TrimEnd('\0').Trim();
@@ -190,6 +214,59 @@ internal sealed class BluetoothSource : IBatterySource
     private static extern int CM_Locate_DevNodeW(out int node, string id, int flags);
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
     private static extern int CM_Get_DevNode_PropertyW(int node, ref PropertyKey key, out int type, byte[] buffer, ref int size, int flags);
+}
+
+// Xbox controllers report four battery grades. The percentage is only a stand-in for the tray icon.
+internal static class XboxBattery
+{
+    private const int Success = 0, Gamepad = 0, Alkaline = 2, NiMh = 3;
+    private static readonly int[] Percents = { 5, 20, 55, 100 };
+    private static readonly string[] Grades = { "пустой", "низкий", "средний", "полный" };
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Battery { public byte Type; public byte Level; }
+
+    [DllImport("xinput1_4.dll")]
+    private static extern int XInputGetState(int index, byte[] state);
+    [DllImport("xinput1_4.dll")]
+    private static extern int XInputGetBatteryInformation(int index, byte device, out Battery battery);
+
+    internal static int? Percent(int type, int level)
+    {
+        if ((type != Alkaline && type != NiMh) || level < 0 || level > 3) return null;
+        return Percents[level];
+    }
+
+    internal static string Note(int percent)
+    {
+        int at = Array.IndexOf(Percents, percent);
+        return at < 0 ? "уровень Xbox" : "уровень Xbox: " + Grades[at];
+    }
+
+    internal static int? Match(int silent, List<int> levels)
+    {
+        return silent == 1 && levels != null && levels.Count == 1 ? levels[0] : (int?)null;
+    }
+
+    internal static List<int> Levels()
+    {
+        var levels = new List<int>();
+        try
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                var state = new byte[16];
+                if (XInputGetState(i, state) != Success) continue;
+                Battery battery;
+                if (XInputGetBatteryInformation(i, Gamepad, out battery) != Success) continue;
+                int? percent = Percent(battery.Type, battery.Level);
+                if (percent.HasValue) levels.Add(percent.Value);
+            }
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+        return levels;
+    }
 }
 
 // Razer wireless devices: two read-only queries, charge level and charging flag.

@@ -26,7 +26,7 @@ internal static class DeviceSurvey
         text.AppendLine("Найдены, прочерк значит, что заряд не получен:");
         if (found.Found.Count == 0) text.AppendLine("  нет");
         foreach (DeviceReading r in found.Found)
-            text.AppendLine("  " + r.Name + "  " + r.Source + "  " + (r.Percent.HasValue ? r.Percent + "%" : "-")
+            text.AppendLine("  " + r.Name + "  " + r.Source + "  " + (r.Percent.HasValue ? (r.Approximate ? "≈" : "") + r.Percent + "%" : "-")
                 + (r.Connected ? "" : "  не подключено"));
         text.AppendLine();
         text.AppendLine("Остальные, без данных о заряде:");
