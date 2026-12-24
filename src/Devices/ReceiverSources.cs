@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 // Vendor protocols that answer with an input report. Every request here only reads the charge.
@@ -385,11 +386,120 @@ internal sealed class LunacySource : IBatterySource
         return new List<DeviceReading> { reading };
     }
 
-    // The survey calls this too: the saved file has to show why the request produced no charge.
-    internal static byte[] Probe()
+    // Read-only survey: feature and input reports, then two seconds of listening. Nothing is written to the headset.
+    internal static void Observe(StringBuilder text)
     {
-        HidPort port = Find(0xFF90);
-        return port == null ? null : Ask(port);
+        List<HidPort> ports = HidPort.Find("vid_0d8c&pid_033b");
+        if (ports.Count == 0) return;
+        text.AppendLine("Lunacy Louder, только чтение:");
+        foreach (HidPort port in ports.OrderBy(p => DeviceSurvey.Interface(p.Path)))
+        {
+            text.AppendLine("  " + DeviceSurvey.Interface(port.Path));
+            ReadKnown(text, port);
+        }
+        Listen(text, ports);
+        text.AppendLine();
+    }
+
+    private static void ReadKnown(StringBuilder text, HidPort port)
+    {
+        IntPtr handle = HidNative.Open(port.Path, 0);
+        if (handle == IntPtr.Zero)
+        {
+            text.AppendLine("    не открылось, ошибка " + Marshal.GetLastWin32Error());
+            return;
+        }
+        IntPtr preparsed = IntPtr.Zero;
+        try
+        {
+            if (!HidNative.HidD_GetPreparsedData(handle, out preparsed))
+            {
+                text.AppendLine("    описание недоступно");
+                return;
+            }
+            if (port.Info.FeatureLength > 0)
+                foreach (byte id in ReportIds(preparsed, 2))
+                    text.AppendLine("    feature " + id + ": " + ReadReport(handle, id, port.Info.FeatureLength, true));
+            if (port.Info.InputLength > 0)
+                foreach (byte id in ReportIds(preparsed, 0))
+                    text.AppendLine("    вход " + id + ": " + ReadReport(handle, id, port.Info.InputLength, false));
+        }
+        finally
+        {
+            if (preparsed != IntPtr.Zero) HidNative.HidD_FreePreparsedData(preparsed);
+            HidNative.CloseHandle(handle);
+        }
+    }
+
+    private static List<byte> ReportIds(IntPtr preparsed, int type)
+    {
+        var ids = new List<byte>();
+        ushort count = 256;
+        var raw = new byte[count * 72];
+        if (HidNative.HidP_GetValueCaps(type, raw, ref count, preparsed) == HidNative.HidpSuccess)
+            for (int i = 0; i < count; i++)
+            {
+                byte id = raw[i * 72 + 2];
+                if (!ids.Contains(id)) ids.Add(id);
+            }
+        if (ids.Count == 0) ids.Add(0);
+        ids.Sort();
+        return ids;
+    }
+
+    private static string ReadReport(IntPtr handle, byte id, int length, bool feature)
+    {
+        var report = new byte[length];
+        report[0] = id;
+        bool ok = feature ? HidNative.HidD_GetFeature(handle, report, length) : HidNative.HidD_GetInputReport(handle, report, length);
+        if (!ok) return "не прочиталось, ошибка " + Marshal.GetLastWin32Error();
+        return Dump(report);
+    }
+
+    private static void Listen(StringBuilder text, List<HidPort> ports)
+    {
+        var channels = new List<HidChannel>();
+        var names = new List<string>();
+        var heard = new List<List<string>>();
+        try
+        {
+            foreach (HidPort port in ports.Where(p => p.Info.InputLength > 0).OrderBy(p => DeviceSurvey.Interface(p.Path)))
+            {
+                int error;
+                HidChannel channel = HidChannel.Open(port, false, out error);
+                names.Add(DeviceSurvey.Interface(port.Path));
+                heard.Add(new List<string>());
+                channels.Add(channel);
+                if (channel == null) heard[heard.Count - 1].Add("канал не открылся, ошибка " + error);
+                else channel.Read(0);
+            }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 2000)
+            {
+                for (int i = 0; i < channels.Count; i++)
+                {
+                    if (channels[i] == null || heard[i].Count >= 4) continue;
+                    byte[] report = channels[i].Read(20);
+                    if (report == null) continue;
+                    string line = Dump(report);
+                    if (!heard[i].Contains(line)) heard[i].Add(line);
+                }
+            }
+        }
+        finally
+        {
+            foreach (HidChannel channel in channels) if (channel != null) channel.Dispose();
+        }
+        text.AppendLine("  слушали 2 с, без записи:");
+        for (int i = 0; i < names.Count; i++)
+            text.AppendLine("    " + names[i] + ": " + (heard[i].Count == 0 ? "тишина" : string.Join(" | ", heard[i].ToArray())));
+    }
+
+    private static string Dump(byte[] report)
+    {
+        int end = report.Length;
+        while (end > 1 && report[end - 1] == 0) end--;
+        return BitConverter.ToString(report, 0, end).Replace('-', ' ');
     }
 
     private static HidPort Find(int page)

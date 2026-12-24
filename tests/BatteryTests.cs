@@ -189,6 +189,8 @@ internal static class BatteryTests
         string text = DeviceSurvey.Text();
         Check(text.StartsWith("ChargeGlance ") && text.Contains("HID:") && text.Contains("Bluetooth:")
             && text.IndexOf("serial", StringComparison.OrdinalIgnoreCase) < 0, "device survey is readable");
+        Check(text.IndexOf("Lunacy Louder, только чтение:", StringComparison.Ordinal) < 0
+            || text.Contains("слушали 2 с, без записи:"), "lunacy survey only reads");
     }
 
     private static void History()
